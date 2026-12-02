@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 namespace goldsrc {
@@ -31,6 +32,28 @@ inline void decode_palette_pixels(
 			out_rgba[j * 4 + 3] = 255;
 		}
 	}
+}
+
+// GoldSrc's underwater fog: a liquid texture (a '!' or "water" name) carries its fog colour in
+// palette entry 3 and its density in entry 4's red byte. Any other texture has none.
+struct LiquidFog {
+	bool present = false;
+	uint8_t r = 0, g = 0, b = 0, density = 0;
+};
+
+inline LiquidFog read_liquid_fog(const std::string &name, const uint8_t *palette) {
+	LiquidFog fog;
+	bool water = name.size() >= 5;
+	for (size_t i = 0; water && i < 5; i++) {
+		water = (name[i] | 0x20) == "water"[i];
+	}
+	if (!water && (name.empty() || name[0] != '!')) return fog;
+	fog.present = true;
+	fog.r = palette[9];
+	fog.g = palette[10];
+	fog.b = palette[11];
+	fog.density = palette[12];
+	return fog;
 }
 
 } // namespace goldsrc

@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 #include <map>
+
+#include "texture_decode.h"
 #include <algorithm>
 
 namespace goldsrc {
@@ -38,6 +40,7 @@ struct WADTexture {
 	uint32_t height;
 	std::vector<uint8_t> data; // RGBA pixels
 	bool has_transparency;
+	LiquidFog fog;
 };
 
 class WADParser {

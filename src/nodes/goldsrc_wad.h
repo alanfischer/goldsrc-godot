@@ -23,6 +23,7 @@ public:
 	godot::PackedStringArray get_texture_names() const;
 	bool has_texture(const godot::String &name) const;
 	int get_texture_count() const;
+	goldsrc::LiquidFog get_liquid_fog(const godot::String &name) const;
 
 private:
 	std::unique_ptr<goldsrc::WADParser> parser;

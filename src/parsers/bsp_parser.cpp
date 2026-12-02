@@ -178,6 +178,7 @@ void BSPParser::parse_textures(const uint8_t *data, size_t size) {
 			} else {
 				if (pixel_start + datasize + 2 + 256 * 3 > lump_size) continue;
 				palette = tex_base + pixel_start + datasize + 2;
+				tex.fog = read_liquid_fog(tex.name, palette);
 			}
 			bool has_transparency = (miptex.name[0] == '{');
 			decode_palette_pixels(tex_base + pixel_start, palette, pixels, has_transparency, tex.data);

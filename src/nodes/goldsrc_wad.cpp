@@ -47,6 +47,12 @@ Error GoldSrcWAD::load_wad(const String &path) {
 	return OK;
 }
 
+goldsrc::LiquidFog GoldSrcWAD::get_liquid_fog(const String &name) const {
+	if (!parser) return goldsrc::LiquidFog();
+	const goldsrc::WADTexture *tex = parser->get_texture(str_to_lower(string(name.utf8().get_data())));
+	return tex ? tex->fog : goldsrc::LiquidFog();
+}
+
 Ref<ImageTexture> GoldSrcWAD::get_texture(const String &name) const {
 	if (!parser) return Ref<ImageTexture>();
 

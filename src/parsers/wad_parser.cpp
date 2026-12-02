@@ -77,6 +77,7 @@ void WADParser::decode_texture(const WADMipTex *miptex, const uint8_t *base, siz
 	tex.height = h;
 	tex.has_transparency = has_transparency;
 	decode_palette_pixels(src, palette, pixels, has_transparency, tex.data);
+	tex.fog = read_liquid_fog(tex.name, palette);
 
 	string lower_name = to_lower(tex.name);
 	texture_names.push_back(tex.name);
