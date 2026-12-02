@@ -5,6 +5,8 @@
 #include <vector>
 #include <map>
 
+#include "texture_decode.h"
+
 namespace goldsrc {
 
 inline constexpr int HLBSP_VERSION = 30;  // Half-Life / GoldSrc
@@ -193,6 +195,7 @@ struct BSPTextureData {
 	uint32_t width, height;
 	std::vector<uint8_t> data; // RGBA, empty if external (WAD) texture
 	bool has_data;
+	LiquidFog fog; // HL palette only: Quake textures have none
 };
 
 struct BSPData {

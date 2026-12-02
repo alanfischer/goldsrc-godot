@@ -2483,3 +2483,40 @@ TEST_SUITE("BSP textures and raw lumps") {
         CHECK(d.models[0].numfaces == 1);
     }
 }
+
+// ============================================================================
+// TEST SUITE: read_liquid_fog
+// ============================================================================
+
+TEST_SUITE("read_liquid_fog") {
+    static std::vector<uint8_t> fog_palette() {
+        std::vector<uint8_t> pal(768, 0);
+        pal[9] = 61; pal[10] = 98; pal[11] = 110;  // entry 3: colour
+        pal[12] = 57; pal[13] = 1; pal[14] = 2;    // entry 4: red byte is the density
+        return pal;
+    }
+
+    TEST_CASE("a '!' texture carries entry 3's colour and entry 4's red byte") {
+        auto pal = fog_palette();
+        LiquidFog fog = read_liquid_fog("!waterblue", pal.data());
+        CHECK(fog.present);
+        CHECK(fog.r == 61);
+        CHECK(fog.g == 98);
+        CHECK(fog.b == 110);
+        CHECK(fog.density == 57);
+    }
+
+    TEST_CASE("a water-prefixed texture carries fog, case-insensitively") {
+        auto pal = fog_palette();
+        CHECK(read_liquid_fog("water4b", pal.data()).present);
+        CHECK(read_liquid_fog("WATER4B", pal.data()).present);
+    }
+
+    TEST_CASE("other textures carry none, liquid-looking or not") {
+        auto pal = fog_palette();
+        CHECK_FALSE(read_liquid_fog("scrollwater1", pal.data()).present);
+        CHECK_FALSE(read_liquid_fog("*lava1", pal.data()).present);
+        CHECK_FALSE(read_liquid_fog("wat", pal.data()).present);
+        CHECK_FALSE(read_liquid_fog("", pal.data()).present);
+    }
+}

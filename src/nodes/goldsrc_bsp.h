@@ -127,6 +127,7 @@ public:
 private:
 	void build_mesh(godot::Node3D *root);
 	godot::Ref<godot::ImageTexture> find_texture(const std::string &name) const;
+	goldsrc::LiquidFog find_liquid_fog(const std::string &name) const;
 	godot::Vector3 goldsrc_to_godot(float x, float y, float z) const;
 	// Tags a collision body with the BSP model + scale a hull-tracing physics
 	// engine needs, alongside the shapes it already carries. blocking_contents is

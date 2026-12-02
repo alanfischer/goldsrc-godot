@@ -1409,6 +1409,19 @@ Ref<ImageTexture> GoldSrcBSP::find_texture(const string &name) const {
 	return Ref<ImageTexture>();
 }
 
+// Same lookup order as find_texture: the BSP's own copy first, then the WADs.
+goldsrc::LiquidFog GoldSrcBSP::find_liquid_fog(const string &name) const {
+	string lower_name = str_to_lower(name);
+	for (const auto &tex : parser->get_data().textures) {
+		if (tex.has_data && str_to_lower(tex.name) == lower_name) return tex.fog;
+	}
+	String gname = String(name.c_str());
+	for (const auto &wad : wads) {
+		if (wad->has_texture(gname)) return wad->get_liquid_fog(gname);
+	}
+	return goldsrc::LiquidFog();
+}
+
 Ref<ImageTexture> GoldSrcBSP::get_texture(const String &name) const {
 	if (!parser) return Ref<ImageTexture>();
 	return find_texture(string(name.utf8().get_data()));
@@ -2676,6 +2689,12 @@ void GoldSrcBSP::build_mesh(Node3D *root) {
 			}
 			if (is_water) {
 				mesh_instance->set_meta("is_water_surface", true);
+				// GoldSrc's GL_EXP fog density is byte * 0.000025 per unit; stored per Godot unit.
+				goldsrc::LiquidFog fog = find_liquid_fog(tex_name);
+				if (fog.present) {
+					mesh_instance->set_meta("liquid_fog_color", Color(fog.r / 255.0f, fog.g / 255.0f, fog.b / 255.0f));
+					mesh_instance->set_meta("liquid_fog_density", fog.density * 0.000025 / scale_factor);
+				}
 			}
 
 			// Animated surfaces whose material cannot pick frames itself are stepped from script,
