@@ -157,6 +157,25 @@ three defines set, and calls the functions that kind of shader needs:
   have, shadows included. What hlrad let block the sun casts shadows: the world, and brush
   entities flagged opaque (`zhlt_lightflags` 2), from both sides (the map's shell faces in, away
   from the sun). Sky and liquid faces and other brush entities cast none.
+- `#define GOLDSRC_MATERIAL` in the hook gives each world surface a material of your own: the
+  shader calls `void goldsrc_material(vec2 uv, inout vec3 lit_srgb, inout vec3 albedo, vec3 light,
+  vec2 light_slope, inout vec3 normal_map, inout float normal_map_depth, inout float roughness,
+  inout float metallic, vec3 world_pos, vec3 world_normal)` before `goldsrc_surface`, and writes
+  what it leaves in `normal_map`, `normal_map_depth` and `roughness` to `NORMAL_MAP`,
+  `NORMAL_MAP_DEPTH` and `ROUGHNESS` (they start flat, 1, 1). The meshes carry tangents along each
+  face's texture axes (S, and the binormal toward the texture's top), so a normal map in Godot's
+  usual convention lines up with the texture. `light` is as `goldsrc_surface` gets it, and
+  `light_slope` is how the lightmap (style 0, gamma) changes over one luxel along S and T: the
+  lightmap has no direction, but it brightens toward what lit it. Real-time lights see the normal
+  map; the lightmap's light is yours to shade with it, through `lit_srgb`. Each surface is named
+  for its texture (`ArrayMesh.surface_get_name`), and the materials are shared per texture, so
+  setting a texture's maps as uniforms on its material reaches every face that uses it.
+- `#define GOLDSRC_SPECULAR` too (with `GOLDSRC_LIGHT` and `GOLDSRC_MATERIAL`), and `light()` also
+  calls `void goldsrc_specular(inout vec3 specular, vec3 light_dir, vec3 view, vec3 normal,
+  vec3 light_color, float attenuation, bool directional, vec3 albedo, float roughness,
+  float metallic, vec3 world_pos)`, with `SPECULAR_LIGHT` and `metallic` as `goldsrc_material`
+  left it. `METALLIC` itself stays 0: Godot would take it off the real-time diffuse light, and the
+  lightmap's half of the light would keep it.
 - `goldsrc_surface` runs last. `lit_srgb` is what the surface shows, texture × lightmap in gamma
   space, clamped to 1; `albedo` is what Godot's real-time lights see. `light` is the light
   `lit_srgb` was made with (lightmap × `overbright`, gamma, unclamped), for drawing something

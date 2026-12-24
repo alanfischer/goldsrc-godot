@@ -177,6 +177,18 @@ string str_to_lower(const string &s) {
 //                             float attenuation, bool directional, vec3 normal, vec3 albedo,
 //                             vec3 light, vec3 lit_srgb, vec3 world_pos, float overbright)
 //              light and lit_srgb: as goldsrc_surface left them; the rest is light()'s own
+//          if the hook #defines GOLDSRC_MATERIAL, before goldsrc_surface:
+//          void goldsrc_material(vec2 uv, inout vec3 lit_srgb, inout vec3 albedo, vec3 light,
+//                                vec2 light_slope, inout vec3 normal_map,
+//                                inout float normal_map_depth, inout float roughness,
+//                                inout float metallic, vec3 world_pos, vec3 world_normal)
+//              normal_map etc. start flat, 1, 1 and 0; the mesh carries tangents from the
+//              texture's axes, so NORMAL_MAP is in the texture's own frame; light_slope is how
+//              the lightmap (style 0, gamma) changes over a luxel along S and T
+//          and, with GOLDSRC_LIGHT too, if the hook #defines GOLDSRC_SPECULAR:
+//          void goldsrc_specular(inout vec3 specular, vec3 light_dir, vec3 view, vec3 normal,
+//                                vec3 light_color, float attenuation, bool directional,
+//                                vec3 albedo, float roughness, float metallic, vec3 world_pos)
 //   LIQUID vec3 goldsrc_liquid(vec3 albedo, int liquid_type)
 //   SKY    vec3 goldsrc_sky(vec3 color, vec3 eye_dir)
 // `variants` are more names to #define: which build of a shared source this is. They go right after
@@ -254,6 +266,9 @@ varying vec3 goldsrc_world_normal;
 varying vec3 goldsrc_light_in;
 varying vec3 goldsrc_lit_in;
 #endif
+#ifdef GOLDSRC_SPECULAR
+varying float goldsrc_metallic_in;
+#endif
 
 void vertex() {
 	style_coords = COLOR;
@@ -294,6 +309,21 @@ void fragment() {
 	vec3 light = lm * overbright;
 	vec3 lit_srgb = min(base_srgb * light, vec3(1.0));
 	vec3 base = albedo.rgb;
+#ifdef GOLDSRC_MATERIAL
+	// Which way the lightmap brightens across the face (style 0, per luxel, along the texture's
+	// S and T axes, which the lightmap shares): the baked light's rough direction, for relief.
+	vec2 lm_texel = 1.0 / vec2(textureSize(lm_layer0, 0));
+	vec3 lm_luma = vec3(0.2126, 0.7152, 0.0722);
+	vec2 light_slope = vec2(
+		dot(texture(lm_layer0, UV2 + vec2(lm_texel.x * 0.5, 0.0)).rgb - texture(lm_layer0, UV2 - vec2(lm_texel.x * 0.5, 0.0)).rgb, lm_luma),
+		dot(texture(lm_layer0, UV2 + vec2(0.0, lm_texel.y * 0.5)).rgb - texture(lm_layer0, UV2 - vec2(0.0, lm_texel.y * 0.5)).rgb, lm_luma)) * b0;
+	vec3 normal_map = vec3(0.5, 0.5, 1.0);
+	float normal_map_depth = 1.0;
+	float roughness = 1.0;
+	float metallic = 0.0;
+	goldsrc_material(UV, lit_srgb, base, light, light_slope, normal_map, normal_map_depth,
+		roughness, metallic, goldsrc_world_pos, goldsrc_world_normal);
+#endif
 #ifdef GOLDSRC_HOOK_WORLD
 	goldsrc_surface(lit_srgb, base, light, sun_share.x, goldsrc_world_pos, goldsrc_world_normal, NORMAL, VIEW);
 #endif
@@ -303,7 +333,21 @@ void fragment() {
 #endif
 	ALBEDO = base;
 	EMISSION = linear_output ? gs_to_linear(lit_srgb) : lit_srgb;
+#ifdef GOLDSRC_MATERIAL
+	NORMAL_MAP = normal_map;
+	NORMAL_MAP_DEPTH = normal_map_depth;
+	ROUGHNESS = roughness;
+	// Not METALLIC: Godot would take it off the real-time diffuse, and the lightmap's half of the
+	// light (EMISSION) would keep it. The hook's specular gets it instead.
+#ifdef GOLDSRC_SPECULAR
+	goldsrc_metallic_in = metallic;
+#endif
+#else
 	ROUGHNESS = 1.0;
+#ifdef GOLDSRC_SPECULAR
+	goldsrc_metallic_in = 0.0;
+#endif
+#endif
 #ifdef GOLDSRC_ALPHA_SCISSOR
 	ALPHA = albedo.a;
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor_threshold;
@@ -314,6 +358,10 @@ void fragment() {
 void light() {
 	goldsrc_light(DIFFUSE_LIGHT, LIGHT, LIGHT_COLOR, ATTENUATION, LIGHT_IS_DIRECTIONAL, NORMAL,
 		ALBEDO, goldsrc_light_in, goldsrc_lit_in, goldsrc_world_pos, overbright);
+#ifdef GOLDSRC_SPECULAR
+	goldsrc_specular(SPECULAR_LIGHT, LIGHT, VIEW, NORMAL, LIGHT_COLOR, ATTENUATION,
+		LIGHT_IS_DIRECTIONAL, ALBEDO, ROUGHNESS, goldsrc_metallic_in, goldsrc_world_pos);
+#endif
 }
 #endif
 )";
@@ -2365,6 +2413,7 @@ void GoldSrcBSP::build_mesh(Node3D *root) {
 			// --- Build mesh arrays with UV2 (and COLOR for shader path) ---
 			PackedVector3Array vertices;
 			PackedVector3Array normals;
+			PackedFloat32Array tangents; // x, y, z, binormal sign
 			PackedVector2Array uvs;
 			PackedVector2Array uv2s;
 			PackedColorArray colors; // shader path: style indices
@@ -2428,6 +2477,17 @@ void GoldSrcBSP::build_mesh(Node3D *root) {
 					}
 				}
 
+				// The face's tangent frame, for a hook's normal maps: the texture's S axis laid flat on
+				// the face, and a binormal toward -T (Godot's normal maps put green toward a texture's
+				// top, and V grows down it). Godot builds the binormal as cross(normal, tangent) times
+				// the sign, so the sign says which way T runs on this face.
+				Vector3 face_n = Vector3(-face->normal[0], face->normal[2], face->normal[1]).normalized();
+				Vector3 face_s(-face->s_axis[0], face->s_axis[2], face->s_axis[1]);
+				Vector3 face_t(-face->t_axis[0], face->t_axis[2], face->t_axis[1]);
+				Vector3 tangent = face_s - face_n * face_n.dot(face_s);
+				tangent = tangent.length_squared() > 1e-12f ? tangent.normalized() : face_n.get_any_perpendicular();
+				float binormal_sign = face_n.cross(tangent).dot(face_t) > 0.0f ? -1.0f : 1.0f;
+
 				// A flat polygon cannot bend, so a waving face is cut into a world-aligned grid
 				// first. WATER_SUBDIVIDE is a quarter of the wave's own 512-unit period, which
 				// is what a sine needs to read as a curve rather than a fold.
@@ -2450,6 +2510,10 @@ void GoldSrcBSP::build_mesh(Node3D *root) {
 
 						normals.push_back(Vector3(
 							-v.normal[0], v.normal[2], v.normal[1]));
+						tangents.push_back(tangent.x);
+						tangents.push_back(tangent.y);
+						tangents.push_back(tangent.z);
+						tangents.push_back(binormal_sign);
 
 						uvs.push_back(Vector2(v.uv[0], v.uv[1]));
 
@@ -2485,6 +2549,7 @@ void GoldSrcBSP::build_mesh(Node3D *root) {
 			arrays.resize(ArrayMesh::ARRAY_MAX);
 			arrays[ArrayMesh::ARRAY_VERTEX] = vertices;
 			arrays[ArrayMesh::ARRAY_NORMAL] = normals;
+			arrays[ArrayMesh::ARRAY_TANGENT] = tangents;
 			arrays[ArrayMesh::ARRAY_TEX_UV] = uvs;
 			arrays[ArrayMesh::ARRAY_TEX_UV2] = uv2s;
 			arrays[ArrayMesh::ARRAY_INDEX] = indices;
@@ -2493,6 +2558,8 @@ void GoldSrcBSP::build_mesh(Node3D *root) {
 			}
 
 			arr_mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+			// The texture's name, for a game that finds its own maps for it (normal, roughness).
+			arr_mesh->surface_set_name(0, String(tex_name.c_str()));
 
 			Ref<ImageTexture> texture = find_texture(tex_name);
 			// Animated texture: +0name..+9name (primary) or +aname..+jname (alternate). anim_frames is
