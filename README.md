@@ -198,6 +198,14 @@ three defines set, and calls the functions that kind of shader needs:
   the slots are empty. `annotate` also leaves every edge on the map root as the meta
   `goldsrc_edges`, for placing things along them (see `src/nodes/goldsrc_edges.h`). Sky faces get
   no slots, but a wall that meets one has its edge there.
+  Three more `GoldSrcEdges` calls go with it. `bevel(map_root, width)` rounds the outside corners
+  in the drawn meshes for real (not the collision, which comes from the BSP's hulls): each face's
+  edge moves in by `width` and a round, half in each face's texture and lightmap, fills the gap.
+  Run it before `annotate`. `find(map_root)` returns the same edges `annotate` leaves in the meta
+  without touching the meshes, so a game can keep the corners as the mapper made them before
+  `bevel` turns each into a few shallow ones. `light(map_root, points, normals)` returns the baked
+  light (lightmap × `overbright`, gamma) and sky share where each point lies, for things a game
+  adds to the map that should sit in its light.
 - `goldsrc_surface` runs last. `lit_srgb` is what the surface shows, texture × lightmap in gamma
   space, clamped to 1; `albedo` is what Godot's real-time lights see. `light` is the light
   `lit_srgb` was made with (lightmap × `overbright`, gamma, unclamped), for drawing something

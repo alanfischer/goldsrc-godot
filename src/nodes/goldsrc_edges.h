@@ -2,6 +2,9 @@
 
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_color_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
 
 // Where a map's faces meet: for a game's shader hook (GOLDSRC_EDGES), each world triangle learns the
 // nearest few real edges of the flat region it lies in, a corner it shares with a face at an angle,
@@ -31,4 +34,21 @@ protected:
 
 public:
 	static int annotate(godot::Node *root, float reach);
+	// bevel() rounds a map's outside corners for real: where two faces meet at a convex edge
+	// (between about 35 and 145 degrees, both lit world faces, neither see-through, liquid, sky or a
+	// tool texture), each face's edge moves in by width (less on a narrow face) and a round, half laid
+	// in each face's texture and lightmap, fills the gap. Where three such corners meet a fan closes
+	// the hole; a face where a corner can't round cleanly keeps its edges. Run it before annotate().
+	// Returns how many edge segments it rounded, and leaves {strips, corners, width} in root's
+	// "goldsrc_bevel" meta.
+	static int bevel(godot::Node *root, float width);
+	// find() is the same edges annotate() leaves in "goldsrc_edges", without touching the meshes:
+	// read it before bevel() to keep the corners as the mapper made them.
+	static godot::Dictionary find(godot::Node *root);
+	// light() is the map's baked light where it falls on a few points: for each point and normal,
+	// the lightmap (style 0, gamma, times the overbright) of the nearest world face that faces the
+	// same way, within about two metres, as rgb, and that face's sky share as alpha (alpha -1: none
+	// found). For things the game adds to a map that should sit in its light.
+	static godot::PackedColorArray light(godot::Node *root, const godot::PackedVector3Array &points,
+			const godot::PackedVector3Array &normals);
 };
