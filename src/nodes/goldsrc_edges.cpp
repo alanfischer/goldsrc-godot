@@ -670,7 +670,8 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 	}
 
 	// Where a region's point goes: in by the region's width from each of its lines it lies on.
-	// False where it lies on more than two (a corner the bevel leaves alone).
+	// False where it lies on more than two, or on two that face each other along one line, which
+	// no point is in from both of (corners the bevel leaves alone).
 	auto move = [&](int r, const Vector3 &p, Vector3 &out) -> bool {
 		out = p;
 		auto it = region_lines.find(r);
@@ -694,6 +695,7 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 			out = p + on[0]->inward * w;
 		} else if (count == 2) {
 			float c = on[0]->inward.dot(on[1]->inward);
+			if (1.0f + c < 0.01f) return false;
 			out = p + (on[0]->inward + on[1]->inward) * (w / (1.0f + c));
 		}
 		return true;
@@ -714,7 +716,7 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 				for (int c = 0; c < 3 && ok; c++) ok = move(r, tri.p[c], q[c]);
 				if (!ok) break;
 				Vector3 n = (q[2] - q[0]).cross(q[1] - q[0]);
-				if (n.dot(tri.n) <= 1e-10f) {
+				if (!(n.dot(tri.n) > 1e-10f)) {  // so a NaN fails too
 					ok = false;
 					break;
 				}
