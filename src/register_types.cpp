@@ -8,6 +8,7 @@
 #include "nodes/goldsrc_wad.h"
 #include "nodes/goldsrc_spr.h"
 #include "nodes/goldsrc_bsp.h"
+#include "nodes/goldsrc_edges.h"
 #include "nodes/goldsrc_mdl.h"
 #include "nodes/visibility_manager.h"
 
@@ -21,6 +22,7 @@ void initialize_goldsrc_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(GoldSrcWAD);
 	GDREGISTER_CLASS(GoldSrcSPR);
 	GDREGISTER_CLASS(GoldSrcBSP);
+	GDREGISTER_CLASS(GoldSrcEdges);
 	GDREGISTER_CLASS(GoldSrcMDL);
 	GDREGISTER_CLASS(VisibilityManager);
 }

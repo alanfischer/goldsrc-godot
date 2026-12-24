@@ -189,6 +189,23 @@ string str_to_lower(const string &s) {
 //          void goldsrc_specular(inout vec3 specular, vec3 light_dir, vec3 view, vec3 normal,
 //                                vec3 light_color, float attenuation, bool directional,
 //                                vec3 albedo, float roughness, float metallic, vec3 world_pos)
+//          if the hook #defines GOLDSRC_RELIEF, before the texture is read:
+//          void goldsrc_relief(inout vec2 uv, vec3 view_tangent, vec2 uv_dx, vec2 uv_dy,
+//                              float uv_per_unit)
+//              uv: the texture's UV, which the texture, and goldsrc_material, then read at (the
+//              lightmap keeps its own); view_tangent: toward the eye, in the frame of the mesh's
+//              tangent (the texture's S), binormal (toward -T) and normal; uv_dx and uv_dy: the
+//              UV's screen derivatives, for textureGrad in a loop; uv_per_unit: how far the UV
+//              moves for a map unit (after scale) along the face
+//          if the hook #defines GOLDSRC_EDGES (and the game ran GoldSrcEdges.annotate on the map),
+//          after goldsrc_material:
+//          void goldsrc_edges(vec4 edge0, vec4 edge1, vec4 edge2, vec4 edge3,
+//                             inout vec3 lit_srgb, inout vec3 albedo, inout vec3 normal,
+//                             float sun_share, vec3 world_pos, vec3 world_normal)
+//              edgeN: the face's nearest real edges (src/nodes/goldsrc_edges.h): xyz the outward
+//              direction in world space times the angle turned there, w the distance from it,
+//              negative at an inside corner; normal: the world normal, which the hook may bend
+//              (NORMAL_MAP then applies on top)
 //   LIQUID vec3 goldsrc_liquid(vec3 albedo, int liquid_type)
 //   SKY    vec3 goldsrc_sky(vec3 color, vec3 eye_dir)
 // `variants` are more names to #define: which build of a shared source this is. They go right after
@@ -269,6 +286,12 @@ varying vec3 goldsrc_lit_in;
 #ifdef GOLDSRC_SPECULAR
 varying float goldsrc_metallic_in;
 #endif
+#ifdef GOLDSRC_EDGES
+varying vec4 goldsrc_edge0;
+varying vec4 goldsrc_edge1;
+varying vec4 goldsrc_edge2;
+varying vec4 goldsrc_edge3;
+#endif
 
 void vertex() {
 	style_coords = COLOR;
@@ -276,16 +299,35 @@ void vertex() {
 	goldsrc_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	goldsrc_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 #endif
+#ifdef GOLDSRC_EDGES
+	mat3 model_basis = mat3(MODEL_MATRIX);
+	goldsrc_edge0 = vec4(model_basis * CUSTOM0.xyz, CUSTOM0.w);
+	goldsrc_edge1 = vec4(model_basis * CUSTOM1.xyz, CUSTOM1.w);
+	goldsrc_edge2 = vec4(model_basis * CUSTOM2.xyz, CUSTOM2.w);
+	goldsrc_edge3 = vec4(model_basis * CUSTOM3.xyz, CUSTOM3.w);
+#endif
 }
 
 void fragment() {
+	vec2 uv = UV;
+#ifdef GOLDSRC_RELIEF
+	{
+		vec3 to_eye = normalize(-VERTEX);
+		vec3 view_tangent = vec3(dot(to_eye, TANGENT), dot(to_eye, BINORMAL), dot(to_eye, NORMAL));
+		vec2 uv_dx = dFdx(UV);
+		vec2 uv_dy = dFdy(UV);
+		float uv_per_unit = 0.5 * (length(uv_dx) / max(length(dFdx(goldsrc_world_pos)), 1e-6)
+				+ length(uv_dy) / max(length(dFdy(goldsrc_world_pos)), 1e-6));
+		goldsrc_relief(uv, view_tangent, uv_dx, uv_dy, uv_per_unit);
+	}
+#endif
 #ifdef GOLDSRC_ANIMATED
 	bool alt = entity_frame != 0.0 && anim_alt_count > 0.0;
 	float count = alt ? anim_alt_count : anim_frame_count;
 	float frame = mod(anim_fps > 0.0 ? floor(TIME * anim_fps) : anim_frame, count);
-	vec4 albedo = texture(albedo_frames, vec3(UV, (alt ? anim_frame_count : 0.0) + frame));
+	vec4 albedo = texture(albedo_frames, vec3(uv, (alt ? anim_frame_count : 0.0) + frame));
 #else
-	vec4 albedo = texture(albedo_texture, UV);
+	vec4 albedo = texture(albedo_texture, uv);
 #endif
 
 	float b0 = texture(lightstyle_tex, vec2(style_coords.r, 0.5)).r;
@@ -321,8 +363,16 @@ void fragment() {
 	float normal_map_depth = 1.0;
 	float roughness = 1.0;
 	float metallic = 0.0;
-	goldsrc_material(UV, lit_srgb, base, light, light_slope, normal_map, normal_map_depth,
+	goldsrc_material(uv, lit_srgb, base, light, light_slope, normal_map, normal_map_depth,
 		roughness, metallic, goldsrc_world_pos, goldsrc_world_normal);
+#endif
+#ifdef GOLDSRC_EDGES
+	{
+		vec3 bent = goldsrc_world_normal;
+		goldsrc_edges(goldsrc_edge0, goldsrc_edge1, goldsrc_edge2, goldsrc_edge3, lit_srgb, base, bent,
+			sun_share.x, goldsrc_world_pos, goldsrc_world_normal);
+		NORMAL = normalize((VIEW_MATRIX * vec4(bent, 0.0)).xyz);
+	}
 #endif
 #ifdef GOLDSRC_HOOK_WORLD
 	goldsrc_surface(lit_srgb, base, light, sun_share.x, goldsrc_world_pos, goldsrc_world_normal, NORMAL, VIEW);

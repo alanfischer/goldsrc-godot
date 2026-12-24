@@ -176,6 +176,28 @@ three defines set, and calls the functions that kind of shader needs:
   float metallic, vec3 world_pos)`, with `SPECULAR_LIGHT` and `metallic` as `goldsrc_material`
   left it. `METALLIC` itself stays 0: Godot would take it off the real-time diffuse light, and the
   lightmap's half of the light would keep it.
+- `#define GOLDSRC_RELIEF` and the shader first calls `void goldsrc_relief(inout vec2 uv,
+  vec3 view_tangent, vec2 uv_dx, vec2 uv_dy, float uv_per_unit)`, and reads the texture (and gives
+  `goldsrc_material`) the UV it leaves: parallax, a joint's far side hidden behind the stone in
+  front of it. `view_tangent` points to the eye in the tangent frame above (S, toward the
+  texture's top, out of the face); `uv_dx` and `uv_dy` are the UV's screen derivatives, for
+  `textureGrad` in a loop; `uv_per_unit` is how far the UV moves for one map unit (after
+  `scale_factor`). The lightmap keeps its own UV.
+- `#define GOLDSRC_EDGES` and, after `goldsrc_material`, the shader calls
+  `void goldsrc_edges(vec4 edge0, vec4 edge1, vec4 edge2, vec4 edge3, inout vec3 lit_srgb,
+  inout vec3 albedo, inout vec3 normal, float sun_share, vec3 world_pos, vec3 world_normal)`,
+  for what happens where faces meet: rounded corners, shade in an inside corner, rain run off a
+  wall's top. The edges come from `GoldSrcEdges.annotate(map_root, reach)`, which the game runs
+  on the map once it is in the tree: it finds where the faces meet at an angle (faces the compiler
+  split but that lie in one plane are one, and a T-junction still counts), and gives every world
+  triangle its nearest four such edges within `reach`, in the mesh's `CUSTOM0`..`CUSTOM3`. Each
+  `edgeN` has in `xyz` the edge's outward direction in the face's plane, in world space, times
+  the angle the surface turns there (radians; 0 is an empty slot), and in `w` the distance from
+  the edge, negative where the corner is an inside one. `normal` starts as the world normal and
+  is the shader's `NORMAL` after (the normal map then applies on top of it). Without `annotate`
+  the slots are empty. `annotate` also leaves every edge on the map root as the meta
+  `goldsrc_edges`, for placing things along them (see `src/nodes/goldsrc_edges.h`). Sky faces get
+  no slots, but a wall that meets one has its edge there.
 - `goldsrc_surface` runs last. `lit_srgb` is what the surface shows, texture × lightmap in gamma
   space, clamped to 1; `albedo` is what Godot's real-time lights see. `light` is the light
   `lit_srgb` was made with (lightmap × `overbright`, gamma, unclamped), for drawing something

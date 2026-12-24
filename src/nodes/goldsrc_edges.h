@@ -1,0 +1,34 @@
+#pragma once
+
+#include <godot_cpp/classes/node.hpp>
+#include <godot_cpp/classes/ref_counted.hpp>
+
+// Where a map's faces meet: for a game's shader hook (GOLDSRC_EDGES), each world triangle learns the
+// nearest few real edges of the flat region it lies in, a corner it shares with a face at an angle,
+// so a shader can round a wall's corners, shade into a room's inside corners or run grime off a
+// wall's top. Faces split by the compiler but lying in one plane are one region: their seams are not
+// edges. A T-junction counts (an edge touches the faces along any part of its length).
+//
+// annotate() runs on a built map, in the tree, at load: it replaces each world mesh with a copy
+// carrying CUSTOM0..3, four slots of
+//     xyz: the edge's outward direction in the face's plane, in the mesh's own space, times the angle
+//          the surface turns there (radians, 0 = no edge in this slot)
+//     w:   the distance from the edge's line (map units after scale), positive where the corner
+//          is convex (the face's edge stands out) and negative where it is concave (another face
+//          rises from it)
+// nearest first. Only edges within `reach` of a triangle are kept. Liquid surfaces are left out, and
+// so are faces that meet back to back. Sky faces are left as they are, but a wall that meets one
+// (a wall the mapper capped with sky) has an edge there. Returns how many surfaces it annotated, and leaves
+// the edges themselves on the root as the meta "goldsrc_edges": {a, b, inward, normal, other_normal
+// (PackedVector3Array, global), kind (PackedInt32Array, 1 convex, -1 concave), texture
+// and other_texture (PackedStringArray, the face's and the one across)}, each edge once
+// from each side.
+class GoldSrcEdges : public godot::RefCounted {
+	GDCLASS(GoldSrcEdges, godot::RefCounted)
+
+protected:
+	static void _bind_methods();
+
+public:
+	static int annotate(godot::Node *root, float reach);
+};
