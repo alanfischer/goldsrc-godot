@@ -430,9 +430,14 @@ void GoldSrcEdges::_bind_methods() {
 }
 
 PackedColorArray GoldSrcEdges::light(Node *root, const PackedVector3Array &points, const PackedVector3Array &normals) {
+	// The light for each point, then its sky shares, so out[i] and out[points.size() + i].
 	PackedColorArray out;
-	out.resize(points.size());
-	for (int i = 0; i < points.size(); i++) out.set(i, Color(1, 1, 1, 1));
+	const int n_points = (int)points.size();
+	out.resize(n_points * 2);
+	for (int i = 0; i < n_points; i++) {
+		out.set(i, Color(1, 1, 1, 1));
+		out.set(n_points + i, Color(1, 0, 0, -1));
+	}
 	ERR_FAIL_NULL_V(root, out);
 	ERR_FAIL_COND_V(points.size() != normals.size(), out);
 	Map m;
@@ -542,10 +547,7 @@ PackedColorArray GoldSrcEdges::light(Node *root, const PackedVector3Array &point
 						}
 					}
 		}
-		if (best < 0) {
-			out.set(i, Color(0, 0, 0, -1));  // nothing lit faces that way nearby
-			continue;
-		}
+		if (best < 0) continue;  // nothing lit faces that way nearby
 		const Tri &tri = m.tris[best];
 		const Array &arrays = m.arrays[tri.surf];
 		PackedVector2Array uv2 = arrays[Mesh::ARRAY_TEX_UV2];
@@ -555,7 +557,8 @@ PackedColorArray GoldSrcEdges::light(Node *root, const PackedVector3Array &point
 		const Lit &l = lit[tri.surf];
 		Color lm = sample(l.lm, uv);
 		Color sun = sample(l.sun, uv);
-		out.set(i, Color(lm.r * l.overbright, lm.g * l.overbright, lm.b * l.overbright, sun.r));
+		out.set(i, Color(lm.r * l.overbright, lm.g * l.overbright, lm.b * l.overbright, 1.0f));
+		out.set(n_points + i, Color(sun.r, sun.g, 0.0f, 1.0f));
 	}
 	return out;
 }

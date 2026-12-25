@@ -46,9 +46,11 @@ public:
 	// read it before bevel() to keep the corners as the mapper made them.
 	static godot::Dictionary find(godot::Node *root);
 	// light() is the map's baked light where it falls on a few points: for each point and normal,
-	// the lightmap (style 0, gamma, times the overbright) of the nearest world face that faces the
-	// same way, within about two metres, as rgb, and that face's sky share as alpha (alpha -1: none
-	// found). For things the game adds to a map that should sit in its light.
+	// the nearest world face within about two metres that faces the same way. The first half of the
+	// result is its lightmap (style 0, gamma, times the overbright) as rgb; the second half, at
+	// points.size() + i, its lm_sun shares (r the sky's, sun included; g the direct sun's) and in
+	// alpha 1 where a face was found, -1 where none was. For things the game adds to a map that should
+	// sit in its light.
 	static godot::PackedColorArray light(godot::Node *root, const godot::PackedVector3Array &points,
 			const godot::PackedVector3Array &normals);
 };
