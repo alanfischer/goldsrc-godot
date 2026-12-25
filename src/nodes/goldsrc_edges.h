@@ -34,19 +34,6 @@ protected:
 
 public:
 	static int annotate(godot::Node *root, float reach);
-	// bevel() rounds a map's outside corners for real: where two faces meet at a convex edge
-	// (between about 35 and 145 degrees, both lit world faces, neither see-through, liquid, sky or a
-	// tool texture), each face's edge moves in by width (less on a narrow face), sliding along the
-	// face's other edges so the faces around it still meet it, and a round, half laid in each face's
-	// texture and lightmap, fills the gap. A round's end is capped where it stands on a face the
-	// compiler cut to the old corner (a floor under a pillar), and where three meet a fan closes the
-	// hole. Before it writes anything it checks the result for cracks (edges nothing closes that
-	// weren't open before) and leaves those corners sharp. Run it before annotate(). Returns how many
-	// edge segments it rounded, and leaves {strips, corners, width} in root's "goldsrc_bevel" meta.
-	static int bevel(godot::Node *root, float width);
-	// find() is the same edges annotate() leaves in "goldsrc_edges", without touching the meshes:
-	// read it before bevel() to keep the corners as the mapper made them.
-	static godot::Dictionary find(godot::Node *root);
 	// light() is the map's baked light where it falls on a few points: for each point and normal,
 	// the nearest world face within about two metres that faces the same way. The first half of the
 	// result is its lightmap (style 0, gamma, times the overbright) as rgb; the second half, at

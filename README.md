@@ -176,13 +176,6 @@ three defines set, and calls the functions that kind of shader needs:
   float metallic, vec3 world_pos)`, with `SPECULAR_LIGHT` and `metallic` as `goldsrc_material`
   left it. `METALLIC` itself stays 0: Godot would take it off the real-time diffuse light, and the
   lightmap's half of the light would keep it.
-- `#define GOLDSRC_RELIEF` and the shader first calls `void goldsrc_relief(inout vec2 uv,
-  vec3 view_tangent, vec2 uv_dx, vec2 uv_dy, float uv_per_unit)`, and reads the texture (and gives
-  `goldsrc_material`) the UV it leaves: parallax, a joint's far side hidden behind the stone in
-  front of it. `view_tangent` points to the eye in the tangent frame above (S, toward the
-  texture's top, out of the face); `uv_dx` and `uv_dy` are the UV's screen derivatives, for
-  `textureGrad` in a loop; `uv_per_unit` is how far the UV moves for one map unit (after
-  `scale_factor`). The lightmap keeps its own UV.
 - `#define GOLDSRC_EDGES` and, after `goldsrc_material`, the shader calls
   `void goldsrc_edges(vec4 edge0, vec4 edge1, vec4 edge2, vec4 edge3, inout vec3 lit_srgb,
   inout vec3 albedo, inout vec3 normal, float sun_share, vec3 world_pos, vec3 world_normal)`,
@@ -198,15 +191,9 @@ three defines set, and calls the functions that kind of shader needs:
   the slots are empty. `annotate` also leaves every edge on the map root as the meta
   `goldsrc_edges`, for placing things along them (see `src/nodes/goldsrc_edges.h`). Sky faces get
   no slots, but a wall that meets one has its edge there.
-  Three more `GoldSrcEdges` calls go with it. `bevel(map_root, width)` rounds the outside corners
-  in the drawn meshes for real (not the collision, which comes from the BSP's hulls): each face's
-  edge moves in by `width` and a round, half in each face's texture and lightmap, fills the gap.
-  A corner whose round would leave a crack (the faces around it no longer meeting it) stays sharp.
-  Run it before `annotate`. `find(map_root)` returns the same edges `annotate` leaves in the meta
-  without touching the meshes, so a game can keep the corners as the mapper made them before
-  `bevel` turns each into a few shallow ones. `light(map_root, points, normals)` returns the baked
-  light (lightmap × `overbright`, gamma) and sky share where each point lies, for things a game
-  adds to the map that should sit in its light.
+  `GoldSrcEdges.light(map_root, points, normals)` returns the baked light (lightmap ×
+  `overbright`, gamma) and sky share where each point lies, for things a game adds to the map that
+  should sit in its light.
 - `goldsrc_surface` runs last. `lit_srgb` is what the surface shows, texture × lightmap in gamma
   space, clamped to 1; `albedo` is what Godot's real-time lights see. `light` is the light
   `lit_srgb` was made with (lightmap × `overbright`, gamma, unclamped), for drawing something
