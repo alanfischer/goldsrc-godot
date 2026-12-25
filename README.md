@@ -201,6 +201,7 @@ three defines set, and calls the functions that kind of shader needs:
   Three more `GoldSrcEdges` calls go with it. `bevel(map_root, width)` rounds the outside corners
   in the drawn meshes for real (not the collision, which comes from the BSP's hulls): each face's
   edge moves in by `width` and a round, half in each face's texture and lightmap, fills the gap.
+  A corner whose round would leave a crack (the faces around it no longer meeting it) stays sharp.
   Run it before `annotate`. `find(map_root)` returns the same edges `annotate` leaves in the meta
   without touching the meshes, so a game can keep the corners as the mapper made them before
   `bevel` turns each into a few shallow ones. `light(map_root, points, normals)` returns the baked

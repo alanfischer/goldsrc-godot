@@ -52,6 +52,8 @@ struct Edge {
 	int other_tri = -1;
 	Vector3 a, b, dir;
 	float len = 0.0f;
+	float covered = 0.0f;  // how much of it other faces share, any way round
+	bool inside = false;  // inside a flat region: more of the same plane lies across it
 };
 
 // Union-find over triangles: the flat regions.
@@ -242,6 +244,7 @@ void classify(Map &m) {
 				float tc = ca.dot(e.dir), td = da.dot(e.dir);
 				if ((ca - e.dir * tc).length() > eps_line || (da - e.dir * td).length() > eps_line) continue;
 				float overlap = MIN(e.len, MAX(tc, td)) - MAX(0.0f, MIN(tc, td));
+				if (overlap > 0.0f) e.covered += overlap;
 				if (overlap < eps_line * 4.0f) continue;
 				const Tri &u = tris[f.tri];
 				float facing = t.n.dot(u.n);
@@ -263,6 +266,7 @@ void classify(Map &m) {
 				}
 			}
 		});
+		e.inside = coplanar >= 0.5f * e.len;
 		const float across = MAX(convex_len, concave_len);
 		if (coplanar < 0.5f * e.len && across >= 0.3f * e.len && best_angle > 0.15f) {
 			e.kind = convex_len >= concave_len ? 1 : -1;
@@ -418,6 +422,40 @@ Dictionary edges_info(const Map &m) {
 	info["texture"] = textures;
 	info["other_texture"] = other_textures;
 	return info;
+}
+
+// The edges of m's lit faces that nothing closes: no other face shares them, and they don't lie on
+// another face (a round's end lying on the floor it stands on is closed). m must be classified.
+std::vector<int> open_of(const Map &m) {
+	const float cell = 1.0f;
+	std::unordered_map<int64_t, std::vector<int>> grid;
+	for (int t = 0; t < (int)m.tris.size(); t++) {
+		const Tri &tri = m.tris[t];
+		Vector3 lo = tri.p[0].min(tri.p[1]).min(tri.p[2]), hi = tri.p[0].max(tri.p[1]).max(tri.p[2]);
+		for (int x = (int)std::floor(lo.x / cell); x <= (int)std::floor(hi.x / cell); x++)
+			for (int y = (int)std::floor(lo.y / cell); y <= (int)std::floor(hi.y / cell); y++)
+				for (int z = (int)std::floor(lo.z / cell); z <= (int)std::floor(hi.z / cell); z++)
+					grid[cell_key(x, y, z)].push_back(t);
+	}
+	auto on_a_face = [&](const Vector3 &q, int self) {
+		auto it = grid.find(cell_key((int)std::floor(q.x / cell), (int)std::floor(q.y / cell), (int)std::floor(q.z / cell)));
+		if (it == grid.end()) return false;
+		for (int t : it->second) {
+			if (t == self) continue;
+			const Tri &tri = m.tris[t];
+			if (std::abs(tri.n.dot(q - tri.p[0])) > 2e-3f) continue;
+			Vector3 w = bary(tri.p[0], tri.p[1], tri.p[2], q);
+			if (w.x > -1e-3f && w.y > -1e-3f && w.z > -1e-3f) return true;
+		}
+		return false;
+	};
+	std::vector<int> out;
+	for (int i = 0; i < (int)m.edges.size(); i++) {
+		const Edge &e = m.edges[i];
+		if (!m.surfs[m.tris[e.tri].surf].output) continue;
+		if (e.covered < 0.5f * e.len && !on_a_face((e.a + e.b) * 0.5f, e.tri)) out.push_back(i);
+	}
+	return out;
 }
 
 } // namespace
@@ -590,6 +628,7 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 		int region = 0, other_region = 0, partner = -1;
 		Vector3 inward, dir, n, other_n;
 		float d = 0.0f, umin = 0.0f, umax = 0.0f;
+		Vector3 pmin, pmax;  // the ends, where u is umin and umax
 		bool on = true;
 		std::vector<int> segs;
 	};
@@ -633,8 +672,10 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 		Line &l = lines[found];
 		l.segs.push_back(i);
 		float ua = l.dir.dot(e.a), ub = l.dir.dot(e.b);
-		l.umin = MIN(l.umin, MIN(ua, ub));
-		l.umax = MAX(l.umax, MAX(ua, ub));
+		if (ua < l.umin) { l.umin = ua; l.pmin = e.a; }
+		if (ub < l.umin) { l.umin = ub; l.pmin = e.b; }
+		if (ua > l.umax) { l.umax = ua; l.pmax = e.a; }
+		if (ub > l.umax) { l.umax = ub; l.pmax = e.b; }
 	}
 	if (lines.empty()) return 0;
 	// Each line's partner: the other region's side of the same corner.
@@ -672,9 +713,19 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 		region_w[r] = w;
 	}
 
-	// Where a region's point goes: in by the region's width from each of its lines it lies on.
-	// False where it lies on more than two, or on two that face each other along one line, which
-	// no point is in from both of (corners the bevel leaves alone).
+	// Each region's own boundary: the edges of its faces that more of its plane doesn't continue.
+	std::unordered_map<int, std::vector<int>> region_rim;
+	for (int i = 0; i < (int)m.edges.size(); i++) {
+		if (!m.edges[i].inside) region_rim[region[m.edges[i].tri]].push_back(i);
+	}
+
+	// Where a region's point goes, so the faces still meet. On two of its lines, in by the width from
+	// both (a mitre). On one, along the region's other rim edge from the point, by as far as takes it
+	// the width in from the line, so the face it shares that edge with still meets it (a wall's foot
+	// stays on the floor, however the floor meets it); in from the line where the rim only runs on
+	// along it. False where no such move keeps the faces together: on more than two lines, on two
+	// facing each other, at a line's end where the rim runs on along the line past it unrounded, or
+	// where the only edge to slide along runs back out of the face.
 	auto move = [&](int r, const Vector3 &p, Vector3 &out) -> bool {
 		out = p;
 		auto it = region_lines.find(r);
@@ -694,19 +745,68 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 			if (count == 2) return false;
 			on[count++] = &l;
 		}
-		if (count == 1) {
-			out = p + on[0]->inward * w;
-		} else if (count == 2) {
+		if (count == 2) {
 			float c = on[0]->inward.dot(on[1]->inward);
 			if (1.0f + c < 0.01f) return false;
 			out = p + (on[0]->inward + on[1]->inward) * (w / (1.0f + c));
+			return true;
+		}
+		if (count == 0) return true;
+		const Line &l = *on[0];
+		// Is q on one of this region's lines that is on and runs with l (l itself, or another
+		// stretch of the same corner)?
+		auto rounded_at = [&](const Vector3 &q) {
+			for (int li : it->second) {
+				const Line &o = lines[li];
+				if (!o.on || o.inward.dot(l.inward) < 0.999f || std::abs(o.inward.dot(q) - o.d) > eps) continue;
+				float u = o.dir.dot(q);
+				if (u >= o.umin - eps && u <= o.umax + eps) return true;
+			}
+			return false;
+		};
+		Vector3 slide;
+		float best = 0.0f;
+		bool other = false;
+		auto rim = region_rim.find(r);
+		if (rim != region_rim.end()) {
+			for (int ei : rim->second) {
+				const Edge &e = m.edges[ei];
+				Vector3 q;
+				if (e.a.distance_to(p) < eps) {
+					q = e.b;
+				} else if (e.b.distance_to(p) < eps) {
+					q = e.a;
+				} else {
+					continue;
+				}
+				Vector3 d = (q - p) / MAX(q.distance_to(p), 1e-6f);
+				if (std::abs(d.dot(l.dir)) > 0.999f) {
+					// Running on along the corner: fine while the rest is rounded too.
+					if (!rounded_at(q)) return false;
+					continue;
+				}
+				other = true;
+				float in = d.dot(l.inward);
+				if (in > best) {
+					best = in;
+					slide = d;
+				}
+			}
+		}
+		if (!other) {
+			out = p + l.inward * w;
+		} else if (best > 0.2f) {
+			out = p + slide * (w / best);
+		} else {
+			return false;
 		}
 		return true;
 	};
 
 	// A region whose moves would turn a triangle over, or meet three corners at a point, keeps its
 	// edges, and so does its partners' side; repeat until nothing changes.
-	for (int pass = 0; pass < 8; pass++) {
+	auto validate = [&]() {
+	for (int pass = 0; pass < 16; pass++) {
 		bool changed = false;
 		for (auto &[r, ls] : region_lines) {
 			bool any_on = false;
@@ -740,19 +840,66 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 				changed = true;
 			}
 		}
+		// Where rounded corners end at a point, one ends against the faces there and three close
+		// with a patch (a box's corner); two that meet at an angle, or more than three, would leave
+		// a hole, so the shorter go until they don't. Two along one line just carry on.
+		std::map<std::tuple<int64_t, int64_t, int64_t>, std::vector<int>> at_point;
+		const double grid = eps * 2.0;
+		auto point_key = [&](const Vector3 &q) {
+			return std::make_tuple((int64_t)std::llround(q.x / grid), (int64_t)std::llround(q.y / grid), (int64_t)std::llround(q.z / grid));
+		};
+		for (int li = 0; li < (int)lines.size(); li++) {
+			const Line &l = lines[li];
+			if (!l.on || l.partner < li) continue;  // each corner once
+			at_point[point_key(l.pmin)].push_back(li);
+			at_point[point_key(l.pmax)].push_back(li);
+		}
+		for (auto &[key, ls] : at_point) {
+			int corners = (int)ls.size();
+			if (corners == 2 && std::abs(lines[ls[0]].dir.dot(lines[ls[1]].dir)) > 0.999f) continue;
+			if (corners == 1 || corners == 3) continue;
+			std::sort(ls.begin(), ls.end(), [&](int x, int y) {
+				return lines[x].umax - lines[x].umin < lines[y].umax - lines[y].umin;
+			});
+			const int drop = corners == 2 ? 1 : corners - 3;
+			for (int k = 0; k < drop; k++) {
+				Line &l = lines[ls[k]];
+				if (!l.on) continue;
+				l.on = false;
+				lines[l.partner].on = false;
+				changed = true;
+			}
+		}
 		if (!changed) break;
 	}
+	};
 
-	// Keep the original corners for the texture and lightmap mapping, then move the faces in.
-	std::vector<std::array<Vector3, 3>> orig(nt);
+	// What the rounds make of the map: its faces' arrays with the faces moved in, the rounds' and
+	// caps' new faces, and every face as it now stands with the line or region it came of.
+	struct Built {
+		std::vector<Array> arrays;
+		std::vector<Extra> extra;
+		std::vector<bool> touched;
+		std::vector<Tri> result;
+		std::vector<int> owner;  // a line, or -1 - the region, for each of result
+		int strips = 0, patches = 0;
+	};
+	std::vector<std::array<Vector3, 3>> orig(nt);  // the faces' corners before, for their mapping
 	for (int t = 0; t < nt; t++) orig[t] = { m.tris[t].p[0], m.tris[t].p[1], m.tris[t].p[2] };
-	std::vector<bool> touched_surf(m.surfs.size(), false);
+	auto build = [&]() -> Built {
+	Built out;
+	out.arrays.resize(m.arrays.size());
+	for (size_t i = 0; i < m.arrays.size(); i++) out.arrays[i] = m.arrays[i].duplicate();
+	out.extra.resize(m.surfs.size());
+	out.touched.assign(m.surfs.size(), false);
+	std::vector<Tri> tris = m.tris;
+	// Move the faces in.
 	for (auto &[r, ls] : region_lines) {
 		bool any_on = false;
 		for (int li : ls) any_on |= lines[li].on;
 		if (!any_on) continue;
 		for (int t : region_tris[r]) {
-			Tri &tri = m.tris[t];
+			Tri &tri = tris[t];
 			Vector3 q[3];
 			bool moved = false;
 			for (int c = 0; c < 3; c++) {
@@ -760,7 +907,7 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 				moved |= !q[c].is_equal_approx(tri.p[c]);
 			}
 			if (!moved) continue;
-			Array &arrays = m.arrays[tri.surf];
+			Array &arrays = out.arrays[tri.surf];
 			PackedVector3Array verts = arrays[Mesh::ARRAY_VERTEX];
 			PackedVector2Array uv = arrays[Mesh::ARRAY_TEX_UV];
 			PackedVector2Array uv2 = arrays[Mesh::ARRAY_TEX_UV2];
@@ -780,26 +927,26 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 			arrays[Mesh::ARRAY_VERTEX] = verts;
 			if (!uv.is_empty()) arrays[Mesh::ARRAY_TEX_UV] = uv;
 			if (!uv2.is_empty()) arrays[Mesh::ARRAY_TEX_UV2] = uv2;
-			touched_surf[tri.surf] = true;
+			out.touched[tri.surf] = true;
 		}
 	}
 
 	// The round along each corner: each side lays its half, from its own moved edge to the corner's
 	// middle, in its own texture and lightmap, and the halves meet in the middle.
 	const int STEPS = 2;  // segments in each half of the round
-	std::vector<Extra> extra(m.surfs.size());
 	// Each half's end profile where a line ends, by the corner point, for closing where bevels meet.
 	struct Profile {
 		std::vector<Vector3> pts, normals;
-		int tri;
+		int tri, line;
 		Vector3 face_n;
+		Vector3 corner, into;  // the corner's end, and the way along it into the rest of the round
 	};
 	std::map<std::tuple<int64_t, int64_t, int64_t>, std::vector<Profile>> corner_ends;
 	auto key_of = [&](const Vector3 &p) {
 		const double q = eps * 2.0;
 		return std::make_tuple((int64_t)std::llround(p.x / q), (int64_t)std::llround(p.y / q), (int64_t)std::llround(p.z / q));
 	};
-	auto emit_tri = [&](const Tri &from, const Vector3 o[3], Vector3 a, Vector3 b, Vector3 c,
+	auto emit_tri = [&](int line, const Tri &from, const Vector3 o[3], Vector3 a, Vector3 b, Vector3 c,
 			Vector3 na, Vector3 nb, Vector3 nc, const Vector3 &facing) {
 		// Clockwise from the front, as Godot draws.
 		Vector3 n = (c - a).cross(b - a);
@@ -808,19 +955,37 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 			std::swap(b, c);
 			std::swap(nb, nc);
 		}
+		// The texture and lightmap where the face had them, before it moved.
 		const Array &arrays = m.arrays[from.surf];
-		add_vertex(m, extra[from.surf], arrays, from, o, a, na);
-		add_vertex(m, extra[from.surf], arrays, from, o, b, nb);
-		add_vertex(m, extra[from.surf], arrays, from, o, c, nc);
-		touched_surf[from.surf] = true;
+		add_vertex(m, out.extra[from.surf], arrays, from, o, a, na);
+		add_vertex(m, out.extra[from.surf], arrays, from, o, b, nb);
+		add_vertex(m, out.extra[from.surf], arrays, from, o, c, nc);
+		out.touched[from.surf] = true;
+		Tri made;
+		made.p[0] = a;
+		made.p[1] = b;
+		made.p[2] = c;
+		made.n = (c - a).cross(b - a).normalized();
+		made.surf = from.surf;
+		out.result.push_back(made);
+		out.owner.push_back(line);
 	};
-	int strips = 0;
-	for (const Line &l : lines) {
+	// The faces as they now stand, for the check for cracks.
+	for (int t = 0; t < (int)tris.size(); t++) {
+		Vector3 n = (tris[t].p[2] - tris[t].p[0]).cross(tris[t].p[1] - tris[t].p[0]);
+		if (n.length_squared() < 1e-14f) continue;
+		Tri made = tris[t];
+		made.n = n.normalized();
+		out.result.push_back(made);
+		out.owner.push_back(-1 - region[t]);
+	}
+	for (int li = 0; li < (int)lines.size(); li++) {
+		const Line &l = lines[li];
 		if (!l.on) continue;
 		const Line &p = lines[l.partner];
 		for (int ei : l.segs) {
 			const Edge &e = m.edges[ei];
-			const Tri &from = m.tris[e.tri];
+			const Tri &from = tris[e.tri];
 			Vector3 o[3] = { orig[e.tri][0], orig[e.tri][1], orig[e.tri][2] };
 			Vector3 ends[2] = { e.a, e.b };
 			std::vector<Vector3> prof[2], nrm[2];
@@ -838,10 +1003,10 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 			}
 			for (int s = 0; s < STEPS; s++) {
 				Vector3 facing = (nrm[0][s] + nrm[0][s + 1]).normalized();
-				emit_tri(from, o, prof[0][s], prof[1][s], prof[1][s + 1], nrm[0][s], nrm[1][s], nrm[1][s + 1], facing);
-				emit_tri(from, o, prof[0][s], prof[1][s + 1], prof[0][s + 1], nrm[0][s], nrm[1][s + 1], nrm[0][s + 1], facing);
+				emit_tri(li, from, o, prof[0][s], prof[1][s], prof[1][s + 1], nrm[0][s], nrm[1][s], nrm[1][s + 1], facing);
+				emit_tri(li, from, o, prof[0][s], prof[1][s + 1], prof[0][s + 1], nrm[0][s], nrm[1][s + 1], nrm[0][s + 1], facing);
 			}
-			strips++;
+			out.strips++;
 			for (int k = 0; k < 2; k++) {
 				float u = l.dir.dot(ends[k]);
 				if (std::abs(u - l.umin) > eps && std::abs(u - l.umax) > eps) continue;
@@ -849,14 +1014,33 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 				pr.pts = prof[k];
 				pr.normals = nrm[k];
 				pr.tri = e.tri;
+				pr.line = li;
 				pr.face_n = l.n;
+				pr.corner = ends[k];
+				pr.into = std::abs(u - l.umin) <= eps ? l.dir : -l.dir;
 				corner_ends[key_of(ends[k])].push_back(pr);
 			}
 		}
 	}
 	// Where three bevels meet (a box's corner), the halves' ends leave a hole: a fan closes it.
-	int patches = 0;
 	for (auto &[key, ends] : corner_ends) {
+		if (ends.size() == 2) {
+			// One corner ends here, against a face that the compiler cut to the corner's old edge (a
+			// floor under a pillar has a hole just its shape): the round's end, in that face's plane,
+			// is capped from its curve to where the corner was, facing along the round.
+			for (const Profile &pr : ends) {
+				const Tri &from = tris[pr.tri];
+				Vector3 o[3] = { orig[pr.tri][0], orig[pr.tri][1], orig[pr.tri][2] };
+				for (size_t s = 0; s + 1 < pr.pts.size(); s++) {
+					Vector3 n = (pr.pts[s + 1] - pr.corner).cross(pr.pts[s] - pr.corner);
+					if (n.length_squared() < 1e-14f) continue;
+					n = n.normalized();
+					if (n.dot(pr.into) < 0.0f) n = -n;
+					emit_tri(pr.line, from, o, pr.corner, pr.pts[s], pr.pts[s + 1], n, n, n, n);
+				}
+			}
+			continue;
+		}
 		if (ends.size() < 6) continue;  // three corners, each from both sides
 		Vector3 centre, outward;
 		int count = 0;
@@ -870,23 +1054,79 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 		centre /= (float)count;
 		outward = outward.normalized();
 		for (const Profile &pr : ends) {
-			const Tri &from = m.tris[pr.tri];
+			const Tri &from = tris[pr.tri];
 			Vector3 o[3] = { orig[pr.tri][0], orig[pr.tri][1], orig[pr.tri][2] };
 			for (size_t s = 0; s + 1 < pr.pts.size(); s++) {
-				emit_tri(from, o, centre, pr.pts[s], pr.pts[s + 1], outward, pr.normals[s], pr.normals[s + 1], outward);
+				emit_tri(pr.line, from, o, centre, pr.pts[s], pr.pts[s + 1], outward, pr.normals[s], pr.normals[s + 1], outward);
 			}
 		}
-		patches++;
+		out.patches++;
+	}
+		return out;
+	};
+
+	// Any crack a round leaves (the faces around it don't meet it after all) leaves that corner
+	// sharp instead: the cracks are found as the edges nothing closes that weren't open before.
+	validate();
+	std::unordered_map<int64_t, bool> open_before;
+	auto mid_key = [&](const Vector3 &q) {
+		return cell_key((int)std::llround(q.x * 20.0f), (int)std::llround(q.y * 20.0f), (int)std::llround(q.z * 20.0f));
+	};
+	for (int ei : open_of(m)) open_before[mid_key((m.edges[ei].a + m.edges[ei].b) * 0.5f)] = true;
+	Built built = build();
+	for (int attempt = 0; attempt < 8; attempt++) {
+		Map now;
+		now.surfs = m.surfs;
+		now.tris = built.result;
+		if (now.tris.empty()) break;
+		classify(now);
+		bool any_off = false;
+		auto off = [&](int li) {
+			if (!lines[li].on) return;
+			lines[li].on = false;
+			if (lines[li].partner >= 0) lines[lines[li].partner].on = false;
+			any_off = true;
+		};
+		for (int ei : open_of(now)) {
+			const Edge &e = now.edges[ei];
+			const Vector3 mid = (e.a + e.b) * 0.5f;
+			if (open_before.count(mid_key(mid))) continue;
+			const int owner = built.owner[e.tri];
+			if (owner >= 0) {
+				off(owner);
+				continue;
+			}
+			auto it = region_lines.find(-1 - owner);
+			if (it == region_lines.end()) continue;
+			bool near = false;
+			for (int li : it->second) {
+				const Line &l = lines[li];
+				if (!l.on) continue;
+				Vector3 seg = l.pmax - l.pmin;
+				float f = CLAMP((mid - l.pmin).dot(seg) / MAX(seg.length_squared(), 1e-12f), 0.0f, 1.0f);
+				if (mid.distance_to(l.pmin + seg * f) < 0.3f) {
+					off(li);
+					near = true;
+				}
+			}
+			if (!near) {
+				// Not by any one corner: the region keeps all its edges.
+				for (int li : it->second) off(li);
+			}
+		}
+		if (!any_off) break;
+		validate();
+		built = build();
 	}
 
 	bool any = false;
-	for (bool t : touched_surf) any |= t;
+	for (bool t : built.touched) any |= t;
 	if (!any) return 0;
 	// Append the rounds to their surfaces and write the meshes.
 	for (size_t s = 0; s < m.surfs.size(); s++) {
-		const Extra &x = extra[s];
+		const Extra &x = built.extra[s];
 		if (x.verts.is_empty()) continue;
-		Array &arrays = m.arrays[s];
+		Array &arrays = built.arrays[s];
 		PackedVector3Array v = arrays[Mesh::ARRAY_VERTEX];
 		v.append_array(x.verts);
 		arrays[Mesh::ARRAY_VERTEX] = v;
@@ -916,13 +1156,14 @@ int GoldSrcEdges::bevel(Node *root, float width) {
 			arrays[Mesh::ARRAY_COLOR] = c;
 		}
 	}
+	m.arrays = built.arrays;
 	write(m, nullptr);
 	Dictionary info;
-	info["strips"] = strips;
-	info["corners"] = patches;
+	info["strips"] = built.strips;
+	info["corners"] = built.patches;
 	info["width"] = width;
 	root->set_meta("goldsrc_bevel", info);
-	return strips;
+	return built.strips;
 }
 
 int GoldSrcEdges::annotate(Node *root, float reach) {
